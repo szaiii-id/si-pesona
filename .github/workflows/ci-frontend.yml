@@ -1,0 +1,47 @@
+name: Frontend CI
+
+on:
+  push:
+    branches: [ master, main ]
+    paths:
+      - 'frontend/**'
+  pull_request:
+    branches: [ master, main ]
+    paths:
+      - 'frontend/**'
+
+jobs:
+  test-frontend:
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: ./frontend
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: latest
+
+      - name: Install Dependencies
+        run: bun install
+
+      # 4. Jalankan Linter / Type Check (Opsional jika ada scriptnya di package.json)
+      # - name: Run Type Check
+      #   run: bun run check
+
+      - name: Run Vitest
+        run: bun run test --run
+
+      - name: Install Playwright Browsers
+        run: bunx playwright install --with-deps
+
+      - name: Run Playwright E2E Tests
+        run: bun run test:e2e
+
+      - name: Build SvelteKit Production
+        run: bun run build

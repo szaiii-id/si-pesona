@@ -1,0 +1,43 @@
+services:
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: sipesona-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./backend/scripts/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - pgdata:/var/lib/postgresql/data
+    restart: "no"
+
+  # app:
+  #   image: alpine:latest
+  #   container_name: sipesona-app
+  #   volumes:
+  #     - ./si-pesona:/app/si-pesona 
+  #     - ./.env:/app/.env          
+  #   working_dir: /app
+  #   command: ["./si-pesona"]
+  #   expose:
+  #     - "8080" 
+  #   depends_on:
+  #     - postgres
+  #   restart: always
+  #
+  # nginx:
+  #   image: nginx:alpine
+  #   container_name: sipesona-nginx
+  #   ports:
+  #     - "80:80"
+  #   volumes:
+  #     - ./nginx.conf:/etc/nginx/nginx.conf:ro
+  #   depends_on:
+  #     - app
+  #   restart: always
+
+volumes:
+  pgdata:

@@ -1,0 +1,37 @@
+# --- Environment & Secrets ---
+.env
+.env.local
+
+# --- Go Backend ---
+/backend/bin/
+/bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+go.work
+
+# --- SvelteKit & Frontend ---
+/frontend/node_modules/
+/frontend/.svelte-kit/
+/frontend/build/
+/frontend/dist/
+/frontend/.DS_Store
+/frontend/test-results/
+/frontend/playwright-report/
+/frontend/blob-report/
+/frontend/playwright/.cache/
+
+# --- Embedded Assets (Opsional, jika tidak ingin commit hasil build Svelte ke git) ---
+/backend/embed/dist/
+
+# --- OS / Editor Generated ---
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
