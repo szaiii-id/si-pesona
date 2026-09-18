@@ -30,18 +30,14 @@ jobs:
       - name: Install Dependencies
         run: bun install
 
-      # 4. Jalankan Linter / Type Check (Opsional jika ada scriptnya di package.json)
-      # - name: Run Type Check
-      #   run: bun run check
-
-      - name: Run Vitest
+      - name: Run Vitest (Unit Tests)
         run: bun run test --run
 
-      - name: Install Playwright Browsers
+      - name: Install Playwright Browsers & Dependencies
         run: bunx playwright install --with-deps
-
-      - name: Run Playwright E2E Tests
-        run: bun run test:e2e
 
       - name: Build SvelteKit Production
         run: bun run build
+
+      - name: Run Playwright E2E Tests
+        run: bun run test:e2e
