@@ -26,7 +26,8 @@ go.work
 /frontend/playwright/.cache/
 
 # --- Embedded Assets (Opsional, jika tidak ingin commit hasil build Svelte ke git) ---
-/backend/embed/dist/
+/backend/embed/dist/*
+!/backend/embed/dist/.keep
 
 # --- OS / Editor Generated ---
 .DS_Store
