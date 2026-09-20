@@ -24,6 +24,7 @@ go.work
 /frontend/playwright-report/
 /frontend/blob-report/
 /frontend/playwright/.cache/
+/frontend/coverage/
 
 # --- Embedded Assets (Opsional, jika tidak ingin commit hasil build Svelte ke git) ---
 /backend/embed/dist/*

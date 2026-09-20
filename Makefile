@@ -1,3 +1,9 @@
+ifneq (,$(wildcard ./.env))
+    include .env
+    export
+endif
+
+
 # ==========================================
 # DEVELOPMENT LOKAL
 # ==========================================
@@ -19,6 +25,15 @@ db-up:
 
 db-down:
 	docker compose down
+
+# ==========================================
+# MIGRATION (BARU)
+# ==========================================
+migrate-up:
+	migrate -path backend/migrations -database "$(DATABASE_URL)" up
+
+migrate-down:
+	migrate -path backend/migrations -database "$(DATABASE_URL)" down
 
 # ==========================================
 # TESTING (SESUAI CI/CD)
