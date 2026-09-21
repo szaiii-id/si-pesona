@@ -14,7 +14,22 @@ jobs:
   test-frontend:
     runs-on: ubuntu-latest
 
-    # Set default direktori ke frontend
+    # 1. TAMBAHKAN SERVICE POSTGRES (Sama seperti backend)
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: sipesona_dev
+          POSTGRES_PASSWORD: sipesona04!
+          POSTGRES_DB: sipesona_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     defaults:
       run:
         working-directory: ./frontend
@@ -23,26 +38,33 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      # 1. Setup Environment
       - name: Setup Bun
         uses: oven-sh/setup-bun@v1
         with:
           bun-version: latest
 
-      - name: Set up Go (Dibutuhkan Playwright untuk menyalakan backend)
+      - name: Set up Go
         uses: actions/setup-go@v5
         with:
           go-version: '1.26'
 
-      # 2. Install Dependencies
       - name: Install Frontend Dependencies
         run: bun install
 
       - name: Download Go Dependencies
-        working-directory: ./backend # Override default working-directory
+        working-directory: ./backend
         run: go mod download
 
-      # 3. Testing & Building Frontend
+      # 2. TAMBAHKAN INSTALASI & EKSEKUSI MIGRASI DATABASE
+      - name: Install golang-migrate
+        run: |
+          curl -L https://github.com/golang-migrate/migrate/releases/download/v4.17.0/migrate.linux-amd64.tar.gz | tar xvz
+          sudo mv migrate /usr/local/bin/migrate
+
+      - name: Run Database Migrations
+        working-directory: ./backend
+        run: migrate -path migrations -database "postgres://sipesona_dev:sipesona04!@localhost:5432/sipesona_test?sslmode=disable" up
+
       - name: Run Vitest (Unit Tests)
         run: bun run test:unit
 
@@ -52,13 +74,14 @@ jobs:
       - name: Build SvelteKit Production
         run: bun run build
 
-      # 4. Sinkronisasi Build untuk Backend Embed
       - name: Prepare Backend Embed Directory
         run: |
           mkdir -p ../backend/embed/dist
           rm -rf ../backend/embed/dist/*
           cp -r build/* ../backend/embed/dist/
 
-      # 5. Run E2E
+      # 3. SISIPKAN DATABASE_URL KE PLAYWRIGHT
       - name: Run Playwright E2E Tests
         run: bun run test:e2e
+        env:
+          DATABASE_URL: postgres://sipesona_dev:sipesona04!@localhost:5432/sipesona_test?sslmode=disable
