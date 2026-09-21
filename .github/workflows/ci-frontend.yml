@@ -14,7 +14,7 @@ jobs:
   test-frontend:
     runs-on: ubuntu-latest
 
-    # 1. TAMBAHKAN SERVICE POSTGRES (Sama seperti backend)
+    # 1. Setup Service Database
     services:
       postgres:
         image: postgres:15-alpine
@@ -30,6 +30,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
+    # Set default direktori ke frontend
     defaults:
       run:
         working-directory: ./frontend
@@ -38,6 +39,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      # 2. Setup Lingkungan (Bun & Go)
       - name: Setup Bun
         uses: oven-sh/setup-bun@v1
         with:
@@ -48,6 +50,7 @@ jobs:
         with:
           go-version: '1.26'
 
+      # 3. Install Dependencies
       - name: Install Frontend Dependencies
         run: bun install
 
@@ -55,7 +58,7 @@ jobs:
         working-directory: ./backend
         run: go mod download
 
-      # 2. TAMBAHKAN INSTALASI & EKSEKUSI MIGRASI DATABASE
+      # 4. Setup Database & Migrasi
       - name: Install golang-migrate
         run: |
           curl -L https://github.com/golang-migrate/migrate/releases/download/v4.17.0/migrate.linux-amd64.tar.gz | tar xvz
@@ -65,6 +68,7 @@ jobs:
         working-directory: ./backend
         run: migrate -path migrations -database "postgres://sipesona_dev:sipesona04!@localhost:5432/sipesona_test?sslmode=disable" up
 
+      # 5. Testing & Building Frontend
       - name: Run Vitest (Unit Tests)
         run: bun run test:unit
 
@@ -74,14 +78,24 @@ jobs:
       - name: Build SvelteKit Production
         run: bun run build
 
+      # 6. Sinkronisasi Build untuk Backend Embed
       - name: Prepare Backend Embed Directory
         run: |
           mkdir -p ../backend/embed/dist
           rm -rf ../backend/embed/dist/*
           cp -r build/* ../backend/embed/dist/
 
-      # 3. SISIPKAN DATABASE_URL KE PLAYWRIGHT
+      # 7. Buat file .env root secara dinamis
+      - name: Create Root .env file
+        run: |
+          cat <<EOF > ../.env
+          POSTGRES_USER=sipesona_dev
+          POSTGRES_PASSWORD=sipesona04!
+          POSTGRES_DB=sipesona_test
+          DATABASE_URL=postgres://sipesona_dev:sipesona04!@localhost:5432/sipesona_test?sslmode=disable
+          VITE_API_URL=http://localhost:8080/api/v1
+          EOF
+
+      # 8. Eksekusi E2E Test
       - name: Run Playwright E2E Tests
         run: bun run test:e2e
-        env:
-          DATABASE_URL: postgres://sipesona_dev:sipesona04!@localhost:5432/sipesona_test?sslmode=disable
