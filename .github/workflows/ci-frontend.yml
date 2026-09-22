@@ -5,16 +5,20 @@ on:
     branches: [ master, main ]
     paths:
       - 'frontend/**'
+      - '.github/workflows/ci-frontend.yml'
   pull_request:
     branches: [ master, main ]
     paths:
       - 'frontend/**'
+      - '.github/workflows/ci-frontend.yml'
 
 jobs:
   test-frontend:
     runs-on: ubuntu-latest
 
-    # 1. Setup Service Database
+    # ========================================
+    # 1. SERVICE DATABASE
+    # ========================================
     services:
       postgres:
         image: postgres:15-alpine
@@ -30,71 +34,130 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
-    # Set default direktori ke frontend
+    # ========================================
+    # 2. ENV GLOBAL
+    # ========================================
+    env:
+      POSTGRES_USER: sipesona_dev
+      POSTGRES_PASSWORD: sipesona04!
+      POSTGRES_DB: sipesona_test
+      DATABASE_URL: postgres://sipesona_dev:sipesona04!@localhost:5432/sipesona_test?sslmode=disable
+      VITE_API_URL: http://localhost:8080/api/v1
+      PORT: 8080
+      CI: true
+
+    # ========================================
+    # 3. DEFAULT WORKING DIRECTORY
+    # ========================================
     defaults:
       run:
         working-directory: ./frontend
 
+    # ========================================
+    # 4. STEPS
+    # ========================================
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      # 2. Setup Lingkungan (Bun & Go)
+      # ----------------------------------------
+      # Setup Lingkungan
+      # ----------------------------------------
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v1
+        uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
 
-      - name: Set up Go
+      - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.26'
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
 
-      # 3. Install Dependencies
+      # ----------------------------------------
+      # Install Dependencies
+      # ----------------------------------------
       - name: Install Frontend Dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: Download Go Dependencies
         working-directory: ./backend
         run: go mod download
 
-      # 4. Setup Database & Migrasi
+      # ----------------------------------------
+      # Setup Database & Migrasi
+      # ----------------------------------------
       - name: Install golang-migrate
         run: |
-          curl -L https://github.com/golang-migrate/migrate/releases/download/v4.17.0/migrate.linux-amd64.tar.gz | tar xvz
+          curl -sL https://github.com/golang-migrate/migrate/releases/download/v4.17.0/migrate.linux-amd64.tar.gz | tar xvz
           sudo mv migrate /usr/local/bin/migrate
 
       - name: Run Database Migrations
         working-directory: ./backend
-        run: migrate -path migrations -database "postgres://sipesona_dev:sipesona04!@localhost:5432/sipesona_test?sslmode=disable" up
+        run: migrate -path migrations -database "$DATABASE_URL" up
 
-      # 5. Testing & Building Frontend
+      # ----------------------------------------
+      # Seed Test Data (WAJIB untuk e2e jabatan)
+      # ----------------------------------------
+      - name: Seed Test Data for E2E
+        working-directory: ./backend
+        run: psql "$DATABASE_URL" -f scripts/seed-test.sql
+
+      # ----------------------------------------
+      # Unit Test Frontend
+      # ----------------------------------------
       - name: Run Vitest (Unit Tests)
         run: bun run test:unit
 
-      - name: Install Playwright Browsers & Dependencies
-        run: bunx playwright install --with-deps
-
+      # ----------------------------------------
+      # Build Frontend Production
+      # ----------------------------------------
       - name: Build SvelteKit Production
         run: bun run build
 
-      # 6. Sinkronisasi Build untuk Backend Embed
+      # ----------------------------------------
+      # Sinkronisasi Build ke Backend Embed
+      # ----------------------------------------
       - name: Prepare Backend Embed Directory
         run: |
           mkdir -p ../backend/embed/dist
           rm -rf ../backend/embed/dist/*
           cp -r build/* ../backend/embed/dist/
 
-      # 7. Buat file .env root secara dinamis
-      - name: Inject Environment Variables to CI System
-        run: |
-          echo "POSTGRES_USER=sipesona_dev" >> $GITHUB_ENV
-          echo "POSTGRES_PASSWORD=sipesona04!" >> $GITHUB_ENV
-          echo "POSTGRES_DB=sipesona_test" >> $GITHUB_ENV
-          echo "DATABASE_URL=postgres://sipesona_dev:sipesona04!@localhost:5432/sipesona_test?sslmode=disable" >> $GITHUB_ENV
-          echo "VITE_API_URL=http://localhost:8080/api/v1" >> $GITHUB_ENV
-          echo "PORT=8080" >> $GITHUB_ENV
+      # ----------------------------------------
+      # Build Backend Binary
+      # ----------------------------------------
+      - name: Build Backend
+        working-directory: ./backend
+        run: go build -o /tmp/si-pesona-server ./cmd/api
 
-      # 8. Eksekusi E2E Test
+      # ----------------------------------------
+      # Install Playwright Browsers
+      # ----------------------------------------
+      - name: Install Playwright Browsers
+        run: bunx playwright install --with-deps
+
+      # ----------------------------------------
+      # E2E Test
+      # ----------------------------------------
       - name: Run Playwright E2E Tests
         run: bun run test:e2e
+
+      # ----------------------------------------
+      # Upload Artifacts
+      # ----------------------------------------
+      - name: Upload Playwright Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: frontend/playwright-report/
+          retention-days: 7
+
+      - name: Upload Playwright Test Results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-results
+          path: frontend/test-results/
+          retention-days: 7
