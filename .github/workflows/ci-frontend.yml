@@ -35,7 +35,7 @@ jobs:
           --health-retries 5
 
     # ========================================
-    # 2. ENV GLOBAL (dipindah ke job level)
+    # 2. ENV GLOBAL
     # ========================================
     env:
       POSTGRES_USER: sipesona_dev
@@ -97,6 +97,13 @@ jobs:
         run: migrate -path migrations -database "$DATABASE_URL" up
 
       # ----------------------------------------
+      # Seed Test Data (WAJIB untuk e2e jabatan)
+      # ----------------------------------------
+      - name: Seed Test Data for E2E
+        working-directory: ./backend
+        run: psql "$DATABASE_URL" -f scripts/seed-test.sql
+
+      # ----------------------------------------
       # Unit Test Frontend
       # ----------------------------------------
       - name: Run Vitest (Unit Tests)
@@ -131,14 +138,13 @@ jobs:
         run: bunx playwright install --with-deps
 
       # ----------------------------------------
-      # E2E Test (Playwright akan auto-start backend & frontend
-      # via webServer config di playwright.config.ts)
+      # E2E Test
       # ----------------------------------------
       - name: Run Playwright E2E Tests
         run: bun run test:e2e
 
       # ----------------------------------------
-      # Upload Artifacts (selalu jalan, meski test gagal)
+      # Upload Artifacts
       # ----------------------------------------
       - name: Upload Playwright Report
         if: always()
