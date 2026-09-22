@@ -45,6 +45,8 @@ jobs:
       VITE_API_URL: http://localhost:8080/api/v1
       PORT: 8080
       CI: true
+      JWT_SECRET: ci-test-secret-minimal-32-karakter-panjang-untuk-testing
+      JWT_EXPIRY_HOURS: 24
 
     # ========================================
     # 3. DEFAULT WORKING DIRECTORY
