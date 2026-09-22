@@ -2,14 +2,25 @@ name: Backend CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [  main ]
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - '.github/workflows/ci-backend.yml'
   pull_request:
-    branches: [ main ]
+    branches: [  main ]
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - '.github/workflows/ci-backend.yml'
 
 jobs:
   test-backend:
     runs-on: ubuntu-latest
 
+    # ========================================
+    # 1. SERVICE DATABASE
+    # ========================================
     services:
       postgres:
         image: postgres:15-alpine
@@ -25,17 +36,37 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
+    # ========================================
+    # 2. ENV GLOBAL
+    # ========================================
+    env:
+      POSTGRES_USER: sipesona_dev
+      POSTGRES_PASSWORD: sipesona04!
+      POSTGRES_DB: sipesona_test
+      DATABASE_URL: postgres://sipesona_dev:sipesona04!@localhost:5432/sipesona_test?sslmode=disable
+      JWT_SECRET: ci-test-secret-minimal-32-karakter-panjang-untuk-testing
+      JWT_EXPIRY_HOURS: 24
+      PORT: 8080
+
+    # ========================================
+    # 3. STEPS
+    # ========================================
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      # 1. Setup Bun & Build Frontend terlebih dahulu agar embed/dist/ tersedia
+      # ----------------------------------------
+      # Setup Bun & Build Frontend
+      # (Dibutuhkan untuk embed/dist/ di backend)
+      # ----------------------------------------
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v1
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
 
       - name: Install Frontend Dependencies
         working-directory: ./frontend
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: Build Frontend for Embedding
         working-directory: ./frontend
@@ -47,11 +78,14 @@ jobs:
           rm -rf backend/embed/dist/*
           cp -r frontend/build/* backend/embed/dist/
 
-      # 2. Setup Go & Jalankan Tes Backend
+      # ----------------------------------------
+      # Setup Go & Test Backend
+      # ----------------------------------------
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.26'
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
 
       - name: Download Go Dependencies
         working-directory: ./backend
@@ -59,6 +93,4 @@ jobs:
 
       - name: Run Go Tests
         working-directory: ./backend
-        env:
-          DATABASE_URL: postgres://sipesona_dev:sipesona04!@localhost:5432/sipesona_test?sslmode=disable
         run: go test -v ./...
