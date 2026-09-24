@@ -1,8 +1,38 @@
-# --- Environment & Secrets ---
+# ============================================================
+# Environment & Secrets
+# ============================================================
 .env
 .env.local
+.env.*.local
+!.env.example
+!.env.test
 
-# --- Go Backend ---
+# ============================================================
+# Node.js / Frontend (semua level)
+# ============================================================
+node_modules/
+dist/
+build/
+coverage/
+.vitest/
+.svelte-kit/
+.svelte2tsx-language-server-files/
+
+# Frontend logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+bun-debug.log*
+pnpm-debug.log*
+
+# Vite
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+
+# ============================================================
+# Go Backend
+# ============================================================
 /backend/bin/
 /bin/
 *.exe
@@ -13,27 +43,35 @@
 *.test
 *.out
 go.work
+go.work.sum
 
-# --- SvelteKit & Frontend ---
-/frontend/node_modules/
-/frontend/.svelte-kit/
-/frontend/build/
-/frontend/dist/
-/frontend/.DS_Store
-/frontend/test-results/
-/frontend/playwright-report/
-/frontend/blob-report/
-/frontend/playwright/.cache/
-/frontend/coverage/
+# ============================================================
+# SvelteKit / Playwright / Test Outputs
+# ============================================================
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
+frontend/playwright/.cache/
+frontend/.svelte-kit/
+frontend/build/
+frontend/dist/
+frontend/coverage/
 
-# --- Embedded Assets (Opsional, jika tidak ingin commit hasil build Svelte ke git) ---
+# ============================================================
+# Embedded Assets (Opsional)
+# ============================================================
 /backend/embed/dist/*
 !/backend/embed/dist/.keep
 
-# --- OS / Editor Generated ---
+# ============================================================
+# OS / Editor Generated
+# ============================================================
 .DS_Store
+Thumbs.db
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
+*.tmp
+*.bak
