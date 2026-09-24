@@ -5,41 +5,51 @@ import { defineConfig, devices } from '@playwright/test';
 // ==========================================
 const isCI = !!process.env.CI;
 
-// Batasi worker agar tidak membuka banyak jendela di lokal
-// dan tidak overload di CI (GitHub runner = 2 core)
-const WORKERS = 2;
+// ==========================================
+// WORKERS
+// ==========================================
+// FASE 1: 1 worker di CI (sudah ada globalSetup seed).
+// Alasan: backend pakai DB bersama, 4 worker menyebabkan
+// race condition (409 duplikat, dropdown kosong).
+// Setelah isolasi DB per worker selesai, naikkan ke 4.
+const WORKERS = 1;
+
+// ==========================================
+// TIMEOUT (CI lebih lambat, beri ruang lebih)
+// ==========================================
+const TEST_TIMEOUT   = isCI ? 90_000 : 60_000;
+const ACTION_TIMEOUT = isCI ? 20_000 : 10_000;
+const NAV_TIMEOUT    = isCI ? 30_000 : 15_000;
+const EXPECT_TIMEOUT = isCI ? 20_000 : 10_000;
 
 // ==========================================
 // KONFIGURASI UTAMA
 // ==========================================
 export default defineConfig({
 
-    // ----------------------------------------
     // 1. DIREKTORI & POLA TEST
-    // ----------------------------------------
     testDir: 'e2e',
     testMatch: /(.+\.)?(test|spec)\.[jt]s/,
     testIgnore: ['**/node_modules/**', '**/dist/**', '**/build/**'],
 
-    // ----------------------------------------
-    // 2. TIMEOUT
-    // ----------------------------------------
-    timeout: 60_000,
-    expect: {
-        timeout: 10_000,
-    },
+    // ✅ GLOBAL SETUP — seed master data sebelum test
+    globalSetup: './e2e/global-setup.ts',
 
-    // ----------------------------------------
+    // 2. TIMEOUT
+    timeout: TEST_TIMEOUT,
+    globalTimeout: 45 * 60_000,
+    expect: { timeout: EXPECT_TIMEOUT },
+
     // 3. EKSEKUSI
-    // ----------------------------------------
-    fullyParallel: isCI,
+    fullyParallel: false,
     forbidOnly: isCI,
-    retries: isCI ? 2 : 1,
+    retries: isCI ? 1 : 0,
     workers: WORKERS,
 
-    // ----------------------------------------
-    // 4. REPORTER
-    // ----------------------------------------
+    // 4. FAIL FAST
+    maxFailures: isCI ? 3 : 0,
+
+    // 5. REPORTER
     reporter: isCI
         ? [
               ['github'],
@@ -51,39 +61,30 @@ export default defineConfig({
               ['list'],
           ],
 
-    // ----------------------------------------
-    // 5. OUTPUT ARTIFACT
-    // ----------------------------------------
+    // 6. OUTPUT ARTIFACT
     outputDir: 'test-results/',
 
-    // ----------------------------------------
-    // 6. PENGATURAN GLOBAL UNTUK SETIAP TEST
-    // ----------------------------------------
+    // 7. PENGATURAN GLOBAL
     use: {
-        baseURL: 'http://localhost:5173',
-
-        // Tracing & artifact
+        baseURL: process.env.BASE_URL ?? 'http://localhost:5173',
         trace: 'on-first-retry',
         screenshot: 'only-on-failure',
         video: 'retain-on-failure',
 
-        // Timeout per aksi
-        actionTimeout: 10_000,
-        navigationTimeout: 15_000,
+        actionTimeout: ACTION_TIMEOUT,
+        navigationTimeout: NAV_TIMEOUT,
 
-        // Lokalisasi & konteks
         locale: 'id-ID',
         timezoneId: 'Asia/Jakarta',
         ignoreHTTPSErrors: true,
     },
 
-    // ----------------------------------------
-    // 7. AUTO-START SERVER (Backend Go + Frontend SvelteKit)
-    // ----------------------------------------
+    // 8. AUTO-START SERVER
     webServer: [
-        // Backend Go — API di :8080
         {
-            command: 'go run cmd/api/main.go',
+            command: isCI
+                ? 'go build -o /tmp/si-pesona-api ./cmd/api && /tmp/si-pesona-api'
+                : 'go run cmd/api/main.go',
             cwd: '../backend',
             port: 8080,
             reuseExistingServer: !isCI,
@@ -91,7 +92,6 @@ export default defineConfig({
             stdout: 'pipe',
             stderr: 'pipe',
         },
-        // Frontend SvelteKit — UI di :5173
         {
             command: 'bun run dev',
             port: 5173,
@@ -102,30 +102,18 @@ export default defineConfig({
         },
     ],
 
-    // ----------------------------------------
-    // 8. PROJECTS
-    // ----------------------------------------
+    // 9. PROJECTS
     projects: isCI
         ? [
-              {
-                  name: 'chromium',
-                  use: { ...devices['Desktop Chrome'] },
-              },
-              {
-                  name: 'firefox',
-                  use: { ...devices['Desktop Firefox'] },
-              },
-              {
-                  name: 'webkit',
-                  use: { ...devices['Desktop Safari'] },
-              },
+              { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+              { name: 'firefox',  use: { ...devices['Desktop Firefox'] } },
+              { name: 'webkit',   use: { ...devices['Desktop Safari'] } },
           ]
         : [
               {
                   name: 'Brave',
                   use: {
                       ...devices['Desktop Chrome'],
-                      // ⚡ Tetap headed di lokal untuk debugging
                       headless: false,
                       launchOptions: {
                           executablePath: '/usr/bin/brave',
