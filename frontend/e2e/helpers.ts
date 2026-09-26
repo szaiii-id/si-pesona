@@ -3,52 +3,81 @@ import { expect, type Page } from '@playwright/test';
 // ==========================================
 // KONSTANTA — KREDENSIAL E2E
 // ==========================================
-export const E2E_NIP = 'e2eadmin001';
-export const E2E_PASSWORD = 'e2eadmin12345';
-export const E2E_ROLE = 'admin';
+export const E2E_NIP = '196812251998031004';
+export const E2E_PASSWORD = 'sipesona01';
 
-const BACKEND_URL = 'http://localhost:8080';
+// Password baru setelah ganti password.
+// SAMA dengan E2E_PASSWORD — supaya test berikutnya tetap bisa login
+// dengan kredensial yang sama (BE set must_change_password=false).
+export const E2E_NEW_PASSWORD = E2E_PASSWORD;
+
+export const E2E_ROLE = 'admin';
 
 // ==========================================
 // KONSTANTA TIMEOUT
 // ==========================================
 const TIMEOUT_SHORT = 15_000;
-const TIMEOUT_LONG = 30_000;   // untuk backend sibuk saat full suite
+const TIMEOUT_LONG = 30_000;
+const LOGIN_MAX_RETRY = 3;
 
 // ==========================================
-// HELPER: REGISTER ADMIN E2E (IDEMPOTENT)
-// ✅ FIX: Explicit timeout + re-throw kalau gagal
+// HELPER: CLEAR SESSION
 // ==========================================
-export async function ensureE2EAdmin(page: Page): Promise<void> {
+export async function clearSession(page: Page): Promise<void> {
     try {
-        const response = await page.request.post(
-            `${BACKEND_URL}/api/v1/auth/register`,
-            {
-                data: { nip: E2E_NIP, password: E2E_PASSWORD, role: E2E_ROLE },
-                timeout: 30_000,
-            }
-        );
+        await page.context().clearCookies();
 
-        if (response.status() === 201) {
-            console.log(`[E2E] Admin ${E2E_NIP} berhasil dibuat.`);
-        } else if (response.status() === 409) {
-            console.log(`[E2E] Admin ${E2E_NIP} sudah ada, lanjut.`);
-        } else {
-            const body = await response.text();
-            throw new Error(
-                `[E2E] Register admin return status ${response.status()}: ${body}`
-            );
+        const currentURL = page.url();
+        if (currentURL && !currentURL.startsWith('about:')) {
+            await page
+                .evaluate(() => {
+                    try {
+                        localStorage.clear();
+                        sessionStorage.clear();
+                    } catch {
+                        // ignore
+                    }
+                })
+                .catch(() => {});
         }
-    } catch (err) {
-        console.error('[E2E] Gagal register admin:', err);
-        throw err;
+
+        await page.goto('about:blank').catch(() => {});
+    } catch {
+        // ignore
     }
 }
 
 // ==========================================
-// HELPER: LOGIN SEBAGAI ADMIN E2E
+// HELPER: LOGIN SEBAGAI ADMIN E2E (WITH RETRY)
 // ==========================================
 export async function loginAsAdmin(page: Page): Promise<void> {
+    let lastError: unknown = null;
+
+    for (let attempt = 1; attempt <= LOGIN_MAX_RETRY; attempt++) {
+        try {
+            await doLoginAsAdmin(page);
+            return;
+        } catch (error) {
+            lastError = error;
+
+            if (attempt < LOGIN_MAX_RETRY) {
+                await clearSession(page).catch(() => {});
+                await page.waitForTimeout(1500);
+            }
+        }
+    }
+
+    throw lastError;
+}
+
+// ==========================================
+// HELPER INTERNAL: DO LOGIN
+// ==========================================
+// Alur:
+//  1. Buka /login, isi NIP + password, klik Masuk
+//  2. Tunggu redirect ke /dashboard ATAU /change-password
+//  3. Kalau /change-password → ganti password → tunggu /dashboard
+async function doLoginAsAdmin(page: Page): Promise<void> {
     await page.goto('/login', { waitUntil: 'domcontentloaded' });
 
     await expect(
@@ -59,23 +88,83 @@ export async function loginAsAdmin(page: Page): Promise<void> {
         .locator('input#nip, input[autocomplete="username"], input[name="nip"]')
         .first();
     await expect(nipInput).toBeVisible({ timeout: TIMEOUT_SHORT });
+    await nipInput.click();
+    await nipInput.fill('');
     await nipInput.fill(E2E_NIP);
+    await nipInput.blur();
 
     const passwordInput = page
         .locator('input#password, input[type="password"]')
         .first();
     await expect(passwordInput).toBeVisible({ timeout: TIMEOUT_SHORT });
+    await passwordInput.click();
+    await passwordInput.fill('');
     await passwordInput.fill(E2E_PASSWORD);
-
-    // Trigger blur supaya form validasi jalan
     await passwordInput.blur();
 
-    // Tunggu tombol enable dengan timeout 30s
+    await page.waitForTimeout(200);
+
     const btnMasuk = page.getByRole('button', { name: /^Masuk$/i });
     await expect(btnMasuk).toBeEnabled({ timeout: TIMEOUT_LONG });
     await btnMasuk.click();
 
+    // Tunggu salah satu: /dashboard atau /change-password
+    await expect(page).toHaveURL(/\/(dashboard|change-password)/, {
+        timeout: TIMEOUT_LONG,
+    });
+
+    await page.waitForTimeout(500);
+
+    // Kalau di /change-password, ganti password DULU
+    if (page.url().includes('/change-password')) {
+        await handleChangePassword(page);
+    }
+}
+
+// ==========================================
+// HELPER INTERNAL: HANDLE CHANGE PASSWORD
+// ==========================================
+// Dipanggil setelah login, kalau BE set must_change_password=true.
+// Ganti password ke E2E_NEW_PASSWORD.
+//
+// Setelah ini, BE set must_change_password=false
+// → login berikutnya langsung ke /dashboard.
+async function handleChangePassword(page: Page): Promise<void> {
+    console.log('[E2E Login] 🔧 Redirect ke /change-password — ganti password...');
+
+    // Tunggu form muncul
+    await expect(
+        page.getByRole('heading', { name: /Ganti Password|Ubah Password|Change Password/i })
+    ).toBeVisible({ timeout: TIMEOUT_LONG });
+
+    // Input password (berdasarkan urutan)
+    const passwordInputs = page.locator('input[type="password"]');
+    const count = await passwordInputs.count();
+
+    if (count >= 1) {
+        // Password lama
+        await passwordInputs.nth(0).fill(E2E_PASSWORD);
+    }
+    if (count >= 2) {
+        // Password baru
+        await passwordInputs.nth(1).fill(E2E_NEW_PASSWORD);
+    }
+    if (count >= 3) {
+        // Konfirmasi password
+        await passwordInputs.nth(2).fill(E2E_NEW_PASSWORD);
+    }
+
+    // Submit
+    const btnSubmit = page.getByRole('button', {
+        name: /Simpan|Ganti|Ubah|Submit|Kirim/i,
+    });
+    await expect(btnSubmit).toBeEnabled({ timeout: TIMEOUT_LONG });
+    await btnSubmit.click();
+
+    // Tunggu redirect ke /dashboard
     await expect(page).toHaveURL(/\/dashboard/, { timeout: TIMEOUT_LONG });
+
+    console.log('[E2E Login] ✅ Password berhasil diganti → redirect ke /dashboard');
 
     await page.waitForTimeout(500);
 }
@@ -88,38 +177,15 @@ export async function logout(page: Page): Promise<void> {
     await expect(btnKeluar).toBeVisible({ timeout: 10_000 });
     await btnKeluar.click({ force: true });
 
-    await expect(
-        page.getByText('Keluar dari Aplikasi')
-    ).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('Keluar dari Aplikasi')).toBeVisible({
+        timeout: 10_000,
+    });
 
     const btnKonfirmasi = page.getByRole('button', {
-        name: /^(Ya|OK|Lanjut|Konfirmasi)/i
+        name: /^(Ya|OK|Lanjut|Konfirmasi)/i,
     });
     await expect(btnKonfirmasi).toBeVisible({ timeout: 5_000 });
     await btnKonfirmasi.click({ force: true });
 
     await expect(page).toHaveURL(/\/login/, { timeout: 10_000 });
-}
-
-// ==========================================
-// HELPER: CLEAR SESSION
-// ✅ FIX: Navigasi ke origin valid dulu, bukan about:blank
-// about:blank tidak punya origin → localStorage tidak bisa diakses di WebKit
-// ==========================================
-export async function clearSession(page: Page): Promise<void> {
-    try {
-        // Navigasi ke halaman login (origin valid)
-        await page.goto('/login', { waitUntil: 'domcontentloaded' });
-        await page.evaluate(() => {
-            try {
-                localStorage.clear();
-                sessionStorage.clear();
-            } catch {
-                // abaikan
-            }
-        });
-    } catch {
-        // Fallback: clear cookies via context
-        await page.context().clearCookies().catch(() => {});
-    }
 }

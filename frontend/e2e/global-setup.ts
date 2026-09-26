@@ -1,36 +1,47 @@
 import { request, type APIRequestContext } from '@playwright/test';
+import { execSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // ==========================================
 // KONFIGURASI
 // ==========================================
 const BACKEND_URL = 'http://localhost:8080';
 const API_PREFIX = '/api/v1';
-const E2E_NIP = 'e2eadmin001';
-const E2E_PASSWORD = 'e2eadmin12345';
+
+// Pakai admin dari seeder (bukan register baru).
+// NIP & password harus match dengan:
+//  - backend/cmd/seed/main.go (fallback NIP: 196812251998031004)
+//  - backend/Makefile target `seed-admin` (BOOTSTRAP_ADMIN_PASSWORD via .env)
+const E2E_NIP = '196812251998031004';
+const E2E_PASSWORD = 'sipesona01';
+
+// ==========================================
+// PATH RESOLUTION (ESM-safe)
+// ==========================================
+// Playwright jalan dari `frontend/` (karena playwright.config.ts ada di sana).
+// import.meta.url → file:///.../frontend/e2e/global-setup.ts
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
 
 // ==========================================
 // DATA MASTER — diambil dari Excel Data Pegawai
 // ==========================================
-
-// Kolom K — Jenis Jabatan
 const SEED_JENIS = ['Struktural', 'JFT', 'JFU'];
 
-// Kolom E — Eselon (buang '-')
-// ← UPDATE: tambah tingkat (1-4)
 const SEED_ESELON = [
     { nama_eselon: 'JPT Pratama', tingkat: 1 },
     { nama_eselon: 'Administrator', tingkat: 2 },
     { nama_eselon: 'Pengawas', tingkat: 3 },
 ];
 
-// Kolom H — Golongan
 const SEED_GOLONGAN = [
     { kategori: 'PNS', kode_ruang: 'III/a', nama_pangkat: 'Penata Muda' },
     { kategori: 'PNS', kode_ruang: 'III/b', nama_pangkat: 'Penata Muda Tk. I' },
     { kategori: 'PNS', kode_ruang: 'IV/a', nama_pangkat: 'Pembina' },
 ];
 
-// Kolom B — Satuan Kerja (buang prefix '- ')
 const SEED_SATKER = [
     'Dinas Pariwisata',
     'Sekretariat',
@@ -40,10 +51,8 @@ const SEED_SATKER = [
     'Bidang Pengembangan Destinasi',
 ];
 
-// Bukan dari Excel — status kepegawaian
 const SEED_STATUS_PEGAWAI = ['Aktif', 'Cuti', 'Pensiun'];
 
-// Kolom C — Jabatan Struktural (butuh eselon_id)
 const SEED_JABATAN = [
     {
         nama_jabatan: 'Kepala Dinas Pariwisata',
@@ -63,17 +72,100 @@ const SEED_JABATAN = [
 ];
 
 // ==========================================
+// HELPER — AUTO-SEED ADMIN (idempotent)
+// ==========================================
+// Cek login dulu — kalau 401, jalankan CLI seeder.
+//
+// Perintah seeder (dari backend/Makefile target `seed-admin`):
+//   cd backend && go run cmd/seed/main.go
+//
+// Seeder idempotent:
+//   - Kalau admin sudah ada → skip (tidak error)
+//   - Kalau belum ada → insert admin
+async function ensureAdminExists(api: APIRequestContext): Promise<void> {
+    const loginCheck = await api.post(`${API_PREFIX}/auth/login`, {
+        data: { nip: E2E_NIP, password: E2E_PASSWORD },
+    });
+
+    if (loginCheck.ok()) {
+        console.log('[E2E Seed] ⏭️  Admin sudah ada');
+        return;
+    }
+
+    console.log('[E2E Seed] 🔧 Admin belum ada — auto-seed via CLI...');
+
+    // Naik dari frontend/e2e/ → frontend/ → project-root → backend/
+    const projectRoot = resolve(__dirname, '..', '..');
+    const backendDir = resolve(projectRoot, 'backend');
+
+    if (!existsSync(backendDir)) {
+        throw new Error(
+            `[E2E Seed] ❌ Folder backend tidak ditemukan: ${backendDir}\n` +
+            `       Pastikan global-setup.ts ada di frontend/e2e/.`
+        );
+    }
+
+    try {
+        // ✅ Command yang BENAR (dari Makefile target `seed-admin`):
+        //    `go run cmd/seed/main.go` — TANPA argumen.
+        //
+        // Env override:
+        //  - BOOTSTRAP_ADMIN_NIP       → paksa sama dengan E2E_NIP
+        //  - BOOTSTRAP_ADMIN_PASSWORD  → paksa sama dengan E2E_PASSWORD
+        //  - APP_ENV                   → 'development' (agar password opsional)
+        //
+        // Dengan env override ini, kita TIDAK tergantung .env atau default
+        // password di seeder — password admin DIJAMIN sama dengan test.
+        execSync('go run cmd/seed/main.go', {
+            cwd: backendDir,
+            stdio: 'inherit',
+            timeout: 60_000,
+            env: {
+                ...process.env,
+                BOOTSTRAP_ADMIN_NIP: E2E_NIP,
+                BOOTSTRAP_ADMIN_PASSWORD: E2E_PASSWORD,
+                APP_ENV: 'development',
+            },
+        });
+
+        console.log('[E2E Seed] ✅ Admin berhasil di-seed via CLI');
+
+        // Verifikasi login ulang
+        const verifyLogin = await api.post(`${API_PREFIX}/auth/login`, {
+            data: { nip: E2E_NIP, password: E2E_PASSWORD },
+        });
+
+        if (!verifyLogin.ok()) {
+            const text = await verifyLogin.text();
+            throw new Error(
+                `[E2E Seed] ❌ Login tetap gagal setelah seed: ` +
+                `${verifyLogin.status()} — ${text}`
+            );
+        }
+
+        console.log('[E2E Seed] ✅ Verifikasi login berhasil');
+    } catch (err) {
+        if (err instanceof Error) {
+            throw new Error(
+                `[E2E Seed] ❌ Gagal auto-seed admin: ${err.message}\n` +
+                `       Coba jalankan manual: cd backend && make seed-admin`
+            );
+        }
+        throw err;
+    }
+}
+
+// ==========================================
 // HELPER — SEED ONE (IDEMPOTENT)
 // ==========================================
 async function seedOne(
     api: APIRequestContext,
     endpoint: string,
     data: Record<string, unknown>,
-    headers: Record<string, string>,
     label: string
 ): Promise<number | null> {
     try {
-        const res = await api.post(endpoint, { data, headers });
+        const res = await api.post(endpoint, { data });
 
         if (res.status() === 201) {
             console.log(`[E2E Seed] ✅ ${label}`);
@@ -102,11 +194,10 @@ async function fetchIdByName(
     api: APIRequestContext,
     endpoint: string,
     field: string,
-    value: string,
-    headers: Record<string, string>
+    value: string
 ): Promise<number | null> {
     try {
-        const res = await api.get(endpoint, { headers });
+        const res = await api.get(endpoint);
         if (!res.ok()) return null;
 
         const body = await res.json();
@@ -131,29 +222,13 @@ export default async function globalSetup() {
 
     try {
         // -----------------------------------------
-        // 0. REGISTER ADMIN (idempotent)
+        // 0. PASTIKAN ADMIN ADA (auto-seed kalau belum)
         // -----------------------------------------
-        const registerRes = await api.post(`${API_PREFIX}/auth/register`, {
-            data: {
-                nip: E2E_NIP,
-                password: E2E_PASSWORD,
-                role: 'admin',
-            },
-        });
-
-        if (registerRes.status() === 201) {
-            console.log('[E2E Seed] ✅ Admin dibuat');
-        } else if (registerRes.status() === 409) {
-            console.log('[E2E Seed] ⏭️  Admin sudah ada');
-        } else {
-            const text = await registerRes.text();
-            console.warn(
-                `[E2E Seed] ⚠️  Register admin — HTTP ${registerRes.status()}: ${text}`
-            );
-        }
+        await ensureAdminExists(api);
 
         // -----------------------------------------
-        // 1. LOGIN
+        // 1. LOGIN — pakai admin dari seeder
+        // Cookie jwt otomatis disimpan oleh APIRequestContext
         // -----------------------------------------
         const loginRes = await api.post(`${API_PREFIX}/auth/login`, {
             data: { nip: E2E_NIP, password: E2E_PASSWORD },
@@ -161,23 +236,14 @@ export default async function globalSetup() {
 
         if (!loginRes.ok()) {
             const text = await loginRes.text();
-            console.error(`[E2E Seed] ❌ Login gagal (${loginRes.status()}): ${text}`);
-            return;
+            throw new Error(
+                `[E2E Seed] ❌ Login gagal (${loginRes.status()}): ${text}\n` +
+                `       Admin sudah di-seed tapi login tetap gagal. ` +
+                `Cek kredensial atau DB state.`
+            );
         }
 
-        const loginBody = await loginRes.json();
-        const token = loginBody.data?.token ?? loginBody.token;
-
-        if (!token) {
-            console.error('[E2E Seed] ❌ Token tidak ditemukan di response login');
-            console.error('[E2E Seed] Response:', JSON.stringify(loginBody));
-            return;
-        }
-
-        const headers = {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-        };
+        console.log('[E2E Seed] ✅ Login berhasil (cookie jwt tersimpan)');
 
         // -----------------------------------------
         // 2. SEED JENIS
@@ -188,14 +254,12 @@ export default async function globalSetup() {
                 api,
                 `${API_PREFIX}/jenis`,
                 { nama_jenis: nama },
-                headers,
                 `jenis: ${nama}`
             );
         }
 
         // -----------------------------------------
         // 3. SEED ESELON
-        // ← UPDATE: kirim tingkat
         // -----------------------------------------
         console.log('[E2E Seed] --- Eselon ---');
         for (const e of SEED_ESELON) {
@@ -203,7 +267,6 @@ export default async function globalSetup() {
                 api,
                 `${API_PREFIX}/eselon`,
                 { nama_eselon: e.nama_eselon, tingkat: e.tingkat },
-                headers,
                 `eselon: ${e.nama_eselon} (tingkat ${e.tingkat})`
             );
         }
@@ -222,7 +285,6 @@ export default async function globalSetup() {
                     nama_pangkat: g.nama_pangkat,
                     keterangan: '',
                 },
-                headers,
                 `golongan: ${g.kode_ruang}`
             );
         }
@@ -236,7 +298,6 @@ export default async function globalSetup() {
                 api,
                 `${API_PREFIX}/satker`,
                 { nama_satuan_kerja: nama },
-                headers,
                 `satker: ${nama}`
             );
         }
@@ -250,7 +311,6 @@ export default async function globalSetup() {
                 api,
                 `${API_PREFIX}/status-pegawai`,
                 { nama_status: nama },
-                headers,
                 `status: ${nama}`
             );
         }
@@ -267,8 +327,7 @@ export default async function globalSetup() {
                 api,
                 `${API_PREFIX}/jenis`,
                 'nama_jenis',
-                nama,
-                headers
+                nama
             );
             if (id) jenisIds.set(nama, id);
         }
@@ -280,8 +339,7 @@ export default async function globalSetup() {
                 api,
                 `${API_PREFIX}/eselon`,
                 'nama_eselon',
-                e.nama_eselon,
-                headers
+                e.nama_eselon
             );
             if (id) eselonIds.set(e.nama_eselon, id);
         }
@@ -307,7 +365,6 @@ export default async function globalSetup() {
                     jenis_id: jenisId,
                     eselon_id: eselonId,
                 },
-                headers,
                 `jabatan: ${j.nama_jabatan}`
             );
         }
@@ -317,6 +374,7 @@ export default async function globalSetup() {
         console.log('[E2E] ============================================\n');
     } catch (err) {
         console.error('[E2E Seed] ❌ Error global:', err);
+        throw err;   // ← PENTING: throw, biar Playwright fail global setup
     } finally {
         await api.dispose();
     }
