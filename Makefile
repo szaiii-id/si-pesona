@@ -10,6 +10,10 @@ dev: db-up
 	@echo "Mulai menjalankan Backend dan Frontend..."
 	@make -j 2 dev-be dev-fe
 
+# Setup pertama kali (db + migrate + seed)
+dev-setup: db-up migrate-up seed-admin
+	@echo "✓ Setup dev selesai. Sekarang jalankan: make dev"
+
 dev-be:
 	cd backend && go run cmd/api/main.go
 
@@ -45,7 +49,6 @@ migrate-fresh:
 # ==========================================
 # MIGRATION — DB TEST
 # ==========================================
-# Buat database test kalau belum ada
 test-db-create:
 	@echo "→ Membuat database test '$(POSTGRES_TEST_DB)' kalau belum ada..."
 	@docker exec sipesona-db psql -U $(POSTGRES_USER) -d postgres -tc \
@@ -53,7 +56,6 @@ test-db-create:
 		|| docker exec sipesona-db psql -U $(POSTGRES_USER) -d postgres -c "CREATE DATABASE $(POSTGRES_TEST_DB);"
 	@echo "✓ Database test siap."
 
-# Drop schema + migrate ulang di DB test
 migrate-fresh-test: test-db-create
 	@echo "⚠️  Dropping schema public di DB test '$(POSTGRES_TEST_DB)' (SEMUA DATA TEST AKAN HILANG)..."
 	@docker exec sipesona-db psql -U $(POSTGRES_USER) -d $(POSTGRES_TEST_DB) -c "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;"
@@ -61,7 +63,6 @@ migrate-fresh-test: test-db-create
 	@migrate -path backend/migrations -database "$(TEST_DATABASE_URL)" up
 	@echo "✓ Database test fresh."
 
-# Migrate DB test (tanpa drop)
 migrate-up-test:
 	@migrate -path backend/migrations -database "$(TEST_DATABASE_URL)" up
 	@echo "✓ Migration DB test selesai."
@@ -71,19 +72,39 @@ migrate-down-test:
 	@echo "✓ Rollback 1 migration DB test selesai."
 
 # ==========================================
+# SEEDER — BOOTSTRAP ADMIN
+# ==========================================
+# Jalankan sekali saat pertama kali setup.
+# Idempotent: kalau admin sudah ada, otomatis skip.
+#
+# Contoh:
+#   make seed-admin
+#   make seed-admin BOOTSTRAP_ADMIN_PASSWORD=Admin123!
+seed-admin:
+	@echo "→ Menjalankan seeder admin bootstrap (env=$(APP_ENV))..."
+	cd backend && go run cmd/seed/main.go
+	@echo "✓ Seeder selesai."
+
+# Reset admin: hapus admin lama + jalankan seeder ulang
+reset-admin:
+	@echo "⚠️  Menghapus user admin dari DB dev..."
+	@docker exec sipesona-db psql -U $(POSTGRES_USER) -d $(POSTGRES_DB) \
+		-c "DELETE FROM users WHERE role = 'admin';"
+	@echo "→ Menjalankan seeder ulang..."
+	@$(MAKE) seed-admin
+	@echo "✓ Admin di-reset."
+
+# ==========================================
 # TESTING (SESUAI CI/CD)
 # ==========================================
-# Jalankan test backend dengan DB test
 test-be:
 	@echo "→ Running test backend (DB: $(POSTGRES_TEST_DB))..."
 	cd backend && TEST_DATABASE_URL="$(TEST_DATABASE_URL)" go test -v ./...
 
-# Fresh DB test + test backend
 test-be-fresh: migrate-fresh-test
 	@echo "→ Running test backend (DB: $(POSTGRES_TEST_DB), fresh)..."
 	cd backend && TEST_DATABASE_URL="$(TEST_DATABASE_URL)" go test -v ./...
 
-# Jalankan semua test (backend + frontend)
 test: test-be test-fe
 
 test-fe:
@@ -132,6 +153,7 @@ help:
 	@echo "    make dev                  - Jalankan backend + frontend"
 	@echo "    make dev-be               - Jalankan backend saja"
 	@echo "    make dev-fe               - Jalankan frontend saja"
+	@echo "    make dev-setup            - Setup dev (db + migrate + seed)"
 	@echo ""
 	@echo "  Database:"
 	@echo "    make db-up                - Start docker postgres"
@@ -148,6 +170,10 @@ help:
 	@echo "    make migrate-fresh-test   - Drop + migrate DB test"
 	@echo "    make test-db-create       - Buat database test kalau belum ada"
 	@echo ""
+	@echo "  Seeder:"
+	@echo "    make seed-admin           - Bootstrap admin pertama (dev)"
+	@echo "    make reset-admin          - Hapus + re-seed admin"
+	@echo ""
 	@echo "  Testing:"
 	@echo "    make test-be              - Test backend (DB test)"
 	@echo "    make test-be-fresh        - Fresh DB test + test backend"
@@ -160,8 +186,9 @@ help:
 	@echo "    make serve                - Build + run"
 	@echo "    make clean                - Bersihkan hasil build"
 
-.PHONY: dev dev-be dev-fe db-up db-down \
+.PHONY: dev dev-be dev-fe dev-setup db-up db-down \
         migrate-up migrate-down migrate-fresh \
         migrate-up-test migrate-down-test migrate-fresh-test test-db-create \
+        seed-admin reset-admin \
         test test-be test-be-fresh test-fe \
         build run serve clean help
