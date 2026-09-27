@@ -1,21 +1,28 @@
 import { defineConfig, devices } from '@playwright/test';
 
+import {
+    isCI,
+    SHARD_INDEX,
+    BACKEND_PORT,
+    FRONTEND_PORT,
+    BACKEND_URL,
+    FRONTEND_URL,
+} from './e2e/config';
+
 // ==========================================
-// ENVIRONMENT DETECTION
+// CATATAN: loadEnv() SUDAH dijalankan di e2e/config.ts
 // ==========================================
-const isCI = !!process.env.CI;
+// Jangan panggil loadEnv() di sini — akan race dengan import
+// e2e/config.ts yang di-hoist oleh ESM. Lihat komentar di
+// e2e/config.ts untuk detail.
 
 // ==========================================
 // WORKERS
 // ==========================================
-// FASE 1: 1 worker di CI (sudah ada globalSetup seed).
-// Alasan: backend pakai DB bersama, 4 worker menyebabkan
-// race condition (409 duplikat, dropdown kosong).
-// Setelah isolasi DB per worker selesai, naikkan ke 4.
 const WORKERS = 1;
 
 // ==========================================
-// TIMEOUT (CI lebih lambat, beri ruang lebih)
+// TIMEOUT
 // ==========================================
 const TEST_TIMEOUT   = isCI ? 90_000 : 60_000;
 const ACTION_TIMEOUT = isCI ? 20_000 : 10_000;
@@ -32,7 +39,7 @@ export default defineConfig({
     testMatch: /(.+\.)?(test|spec)\.[jt]s/,
     testIgnore: ['**/node_modules/**', '**/dist/**', '**/build/**'],
 
-    // ✅ GLOBAL SETUP — seed master data sebelum test
+    // ✅ GLOBAL SETUP
     globalSetup: './e2e/global-setup.ts',
 
     // 2. TIMEOUT
@@ -66,7 +73,7 @@ export default defineConfig({
 
     // 7. PENGATURAN GLOBAL
     use: {
-        baseURL: process.env.BASE_URL ?? 'http://localhost:5173',
+        baseURL: FRONTEND_URL,
         trace: 'on-first-retry',
         screenshot: 'only-on-failure',
         video: 'retain-on-failure',
@@ -86,19 +93,32 @@ export default defineConfig({
                 ? 'go build -o /tmp/si-pesona-api ./cmd/api && /tmp/si-pesona-api'
                 : 'go run cmd/api/main.go',
             cwd: '../backend',
-            port: 8080,
+            port: BACKEND_PORT,
             reuseExistingServer: !isCI,
             timeout: 120_000,
             stdout: 'pipe',
             stderr: 'pipe',
+            env: {
+                // Di lokal: dari .env (loadEnv di e2e/config.ts)
+                // Di CI: dari GitHub Actions env
+                DATABASE_URL: process.env.DATABASE_URL || '',
+                PORT: String(BACKEND_PORT),
+                JWT_SECRET: process.env.JWT_SECRET || '',
+                JWT_EXPIRY_HOURS: process.env.JWT_EXPIRY_HOURS || '24',
+                APP_ENV: process.env.APP_ENV || 'development',
+            },
         },
         {
-            command: 'bun run dev',
-            port: 5173,
+            // Kirim BACKEND_URL ke Vite dev server supaya proxy /api → backend port yang benar
+            command: `BACKEND_URL=${BACKEND_URL} bun run dev --port ${FRONTEND_PORT}`,
+            port: FRONTEND_PORT,
             reuseExistingServer: !isCI,
             timeout: 120_000,
             stdout: 'pipe',
             stderr: 'pipe',
+            env: {
+                BACKEND_URL: BACKEND_URL,
+            },
         },
     ],
 

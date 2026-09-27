@@ -5,12 +5,7 @@ import { expect, type Page } from '@playwright/test';
 // ==========================================
 export const E2E_NIP = '196812251998031004';
 export const E2E_PASSWORD = 'sipesona01';
-
-// Password baru setelah ganti password.
-// SAMA dengan E2E_PASSWORD — supaya test berikutnya tetap bisa login
-// dengan kredensial yang sama (BE set must_change_password=false).
 export const E2E_NEW_PASSWORD = E2E_PASSWORD;
-
 export const E2E_ROLE = 'admin';
 
 // ==========================================
@@ -73,10 +68,6 @@ export async function loginAsAdmin(page: Page): Promise<void> {
 // ==========================================
 // HELPER INTERNAL: DO LOGIN
 // ==========================================
-// Alur:
-//  1. Buka /login, isi NIP + password, klik Masuk
-//  2. Tunggu redirect ke /dashboard ATAU /change-password
-//  3. Kalau /change-password → ganti password → tunggu /dashboard
 async function doLoginAsAdmin(page: Page): Promise<void> {
     await page.goto('/login', { waitUntil: 'domcontentloaded' });
 
@@ -108,14 +99,12 @@ async function doLoginAsAdmin(page: Page): Promise<void> {
     await expect(btnMasuk).toBeEnabled({ timeout: TIMEOUT_LONG });
     await btnMasuk.click();
 
-    // Tunggu salah satu: /dashboard atau /change-password
     await expect(page).toHaveURL(/\/(dashboard|change-password)/, {
         timeout: TIMEOUT_LONG,
     });
 
     await page.waitForTimeout(500);
 
-    // Kalau di /change-password, ganti password DULU
     if (page.url().includes('/change-password')) {
         await handleChangePassword(page);
     }
@@ -124,44 +113,32 @@ async function doLoginAsAdmin(page: Page): Promise<void> {
 // ==========================================
 // HELPER INTERNAL: HANDLE CHANGE PASSWORD
 // ==========================================
-// Dipanggil setelah login, kalau BE set must_change_password=true.
-// Ganti password ke E2E_NEW_PASSWORD.
-//
-// Setelah ini, BE set must_change_password=false
-// → login berikutnya langsung ke /dashboard.
 async function handleChangePassword(page: Page): Promise<void> {
     console.log('[E2E Login] 🔧 Redirect ke /change-password — ganti password...');
 
-    // Tunggu form muncul
     await expect(
         page.getByRole('heading', { name: /Ganti Password|Ubah Password|Change Password/i })
     ).toBeVisible({ timeout: TIMEOUT_LONG });
 
-    // Input password (berdasarkan urutan)
     const passwordInputs = page.locator('input[type="password"]');
     const count = await passwordInputs.count();
 
     if (count >= 1) {
-        // Password lama
         await passwordInputs.nth(0).fill(E2E_PASSWORD);
     }
     if (count >= 2) {
-        // Password baru
         await passwordInputs.nth(1).fill(E2E_NEW_PASSWORD);
     }
     if (count >= 3) {
-        // Konfirmasi password
         await passwordInputs.nth(2).fill(E2E_NEW_PASSWORD);
     }
 
-    // Submit
     const btnSubmit = page.getByRole('button', {
         name: /Simpan|Ganti|Ubah|Submit|Kirim/i,
     });
     await expect(btnSubmit).toBeEnabled({ timeout: TIMEOUT_LONG });
     await btnSubmit.click();
 
-    // Tunggu redirect ke /dashboard
     await expect(page).toHaveURL(/\/dashboard/, { timeout: TIMEOUT_LONG });
 
     console.log('[E2E Login] ✅ Password berhasil diganti → redirect ke /dashboard');
@@ -188,4 +165,90 @@ export async function logout(page: Page): Promise<void> {
     await btnKonfirmasi.click({ force: true });
 
     await expect(page).toHaveURL(/\/login/, { timeout: 10_000 });
+}
+
+// ==========================================
+// HELPER: CLEANUP DATA E2E (API-BASED)
+// ==========================================
+/**
+ * Cleanup data E2E via API langsung.
+ *
+ * Response GET /api/v1/pegawai (dari response.JSON):
+ *   {
+ *     "status": 200,
+ *     "message": "...",
+ *     "data": {
+ *       "data": [ { id, nip, nama, ... } ],
+ *       "pagination": { page, limit, total }
+ *     }
+ *   }
+ *
+ * Jadi array pegawai ada di `body.data.data`.
+ */
+export async function cleanupE2EData(page: Page): Promise<void> {
+    const MAX_ROUNDS = 5;
+
+    try {
+        for (let round = 0; round < MAX_ROUNDS; round++) {
+            const listRes = await page.request.get('/api/v1/pegawai?limit=1000');
+            if (!listRes.ok()) {
+                console.warn(
+                    `[E2E Cleanup] ⚠️  GET /pegawai gagal: HTTP ${listRes.status()}`
+                );
+                break;
+            }
+
+            const body = await listRes.json();
+
+            // ✅ Struktur: { status, message, data: { data: [...], pagination: {} } }
+            const items: any[] = body?.data?.data ?? [];
+
+            if (!Array.isArray(items)) {
+                console.warn(
+                    '[E2E Cleanup] ⚠️  body.data.data bukan array. Response:',
+                    JSON.stringify(body).slice(0, 300)
+                );
+                break;
+            }
+
+            const e2eItems = items.filter(
+                (p: any) =>
+                    p && typeof p.nama === 'string' && p.nama.includes('[E2E]')
+            );
+
+            if (e2eItems.length === 0) {
+                console.log('[E2E Cleanup] ✅ Tidak ada data [E2E] — selesai');
+                break;
+            }
+
+            console.log(
+                `[E2E Cleanup] 🧹 Round ${round + 1}: hapus ${e2eItems.length} pegawai [E2E]...`
+            );
+
+            let deletedCount = 0;
+            for (const p of e2eItems) {
+                const delRes = await page.request
+                    .delete(`/api/v1/pegawai/${p.id}`)
+                    .catch(() => null);
+
+                if (delRes && delRes.ok()) {
+                    deletedCount++;
+                } else {
+                    console.warn(
+                        `[E2E Cleanup] ⚠️  Gagal hapus id=${p.id} (nip=${p.nip}): ` +
+                        `HTTP ${delRes?.status() ?? 'no-response'}`
+                    );
+                }
+            }
+
+            console.log(
+                `[E2E Cleanup] ✅ Round ${round + 1}: ${deletedCount}/${e2eItems.length} terhapus`
+            );
+
+            if (deletedCount === 0) break;
+            if (e2eItems.length < 10) break;
+        }
+    } catch (err) {
+        console.warn('[E2E Cleanup] ⚠️  Error (diabaikan):', err);
+    }
 }

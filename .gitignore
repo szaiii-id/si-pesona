@@ -57,6 +57,10 @@ frontend/build/
 frontend/dist/
 frontend/coverage/
 
+# E2E Fixtures — di-generate ulang via `bun run test:e2e:fixtures`
+frontend/e2e/fixtures/*.xlsx
+!frontend/e2e/fixtures/.gitignore
+
 # ============================================================
 # Embedded Assets (Opsional)
 # ============================================================
