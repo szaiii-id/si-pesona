@@ -5,11 +5,13 @@ on:
     branches: [ master, main ]
     paths:
       - 'frontend/**'
+      - 'backend/**'
       - '.github/workflows/ci-frontend.yml'
   pull_request:
     branches: [ master, main ]
     paths:
       - 'frontend/**'
+      - 'backend/**'
       - '.github/workflows/ci-frontend.yml'
 
 jobs:
@@ -57,25 +59,25 @@ jobs:
       postgres:
         image: postgres:15-alpine
         env:
-          POSTGRES_USER: ${{ vars.POSTGRES_USER }}
-          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
-          POSTGRES_DB: ${{ vars.POSTGRES_DB }}
+          POSTGRES_USER: sipesona_dev
+          POSTGRES_PASSWORD: sipesona04!
+          POSTGRES_DB: sipesona_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -h 127.0.0.1 -p 5432 -U sipesona_dev"
           --health-interval 10s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 10
 
     # ========================================
     # ENV GLOBAL (per shard)
     # ========================================
     env:
-      # Postgres base (dari GitHub vars/secrets)
-      POSTGRES_USER: ${{ vars.POSTGRES_USER }}
-      POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
-      POSTGRES_DB: ${{ vars.POSTGRES_DB }}
+      # Postgres base (hardcoded untuk CI test)
+      POSTGRES_USER: sipesona_dev
+      POSTGRES_PASSWORD: sipesona04!
+      POSTGRES_DB: sipesona_test
 
       # DB test per shard
       POSTGRES_TEST_DB_W1: sipesona_test_w1
@@ -83,11 +85,11 @@ jobs:
       POSTGRES_TEST_DB_W3: sipesona_test_w3
 
       # DATABASE_URL untuk shard ini
-      DATABASE_URL: postgres://${{ vars.POSTGRES_USER }}:${{ secrets.POSTGRES_PASSWORD }}@localhost:5432/sipesona_test_w${{ matrix.shard }}?sslmode=disable
-      TEST_DATABASE_URL: postgres://${{ vars.POSTGRES_USER }}:${{ secrets.POSTGRES_PASSWORD }}@localhost:5432/sipesona_test_w${{ matrix.shard }}?sslmode=disable
-      TEST_DATABASE_URL_W1: postgres://${{ vars.POSTGRES_USER }}:${{ secrets.POSTGRES_PASSWORD }}@localhost:5432/sipesona_test_w1?sslmode=disable
-      TEST_DATABASE_URL_W2: postgres://${{ vars.POSTGRES_USER }}:${{ secrets.POSTGRES_PASSWORD }}@localhost:5432/sipesona_test_w2?sslmode=disable
-      TEST_DATABASE_URL_W3: postgres://${{ vars.POSTGRES_USER }}:${{ secrets.POSTGRES_PASSWORD }}@localhost:5432/sipesona_test_w3?sslmode=disable
+      DATABASE_URL: postgres://sipesona_dev:sipesona04!@localhost:5432/sipesona_test_w${{ matrix.shard }}?sslmode=disable
+      TEST_DATABASE_URL: postgres://sipesona_dev:sipesona04!@localhost:5432/sipesona_test_w${{ matrix.shard }}?sslmode=disable
+      TEST_DATABASE_URL_W1: postgres://sipesona_dev:sipesona04!@localhost:5432/sipesona_test_w1?sslmode=disable
+      TEST_DATABASE_URL_W2: postgres://sipesona_dev:sipesona04!@localhost:5432/sipesona_test_w2?sslmode=disable
+      TEST_DATABASE_URL_W3: postgres://sipesona_dev:sipesona04!@localhost:5432/sipesona_test_w3?sslmode=disable
 
       # Frontend & Backend
       VITE_API_URL: /api/v1
@@ -101,7 +103,7 @@ jobs:
       TOTAL_SHARDS: 3
 
       # JWT
-      JWT_SECRET: ${{ secrets.JWT_SECRET }}
+      JWT_SECRET: ci-test-secret-minimal-32-karakter-panjang-untuk-testing
       JWT_EXPIRY_HOURS: 24
       APP_ENV: test
 
@@ -144,24 +146,36 @@ jobs:
         run: go mod download
 
       # ----------------------------------------
+      # Verify Postgres is reachable
+      # ----------------------------------------
+      - name: Verify Postgres is reachable
+        run: |
+          PGPASSWORD=sipesona04! psql \
+            -h localhost -U sipesona_dev -d postgres \
+            -c "SELECT version();"
+
+      # ----------------------------------------
       # Create DB for this shard
       # ----------------------------------------
       - name: Create Test DB for Shard ${{ matrix.shard }}
         run: |
-          PGPASSWORD=${{ secrets.POSTGRES_PASSWORD }} psql \
+          PGPASSWORD=sipesona04! psql \
             -h localhost \
-            -U ${{ vars.POSTGRES_USER }} \
+            -U sipesona_dev \
             -d postgres \
-            -c "CREATE DATABASE sipesona_test_w${{ matrix.shard }} OWNER ${{ vars.POSTGRES_USER }};"
+            -c "CREATE DATABASE sipesona_test_w${{ matrix.shard }} OWNER sipesona_dev;"
 
       # ----------------------------------------
-      # Migrate DB for this shard
+      # Install golang-migrate
       # ----------------------------------------
       - name: Install golang-migrate
         run: |
           curl -sL https://github.com/golang-migrate/migrate/releases/download/v4.17.0/migrate.linux-amd64.tar.gz | tar xvz
           sudo mv migrate /usr/local/bin/migrate
 
+      # ----------------------------------------
+      # Migrate DB for this shard
+      # ----------------------------------------
       - name: Run Database Migrations
         working-directory: ./backend
         run: migrate -path migrations -database "$DATABASE_URL" up
