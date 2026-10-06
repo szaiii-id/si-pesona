@@ -10,7 +10,8 @@ dev: db-up
 	@echo "Mulai menjalankan Backend dan Frontend..."
 	@make -j 2 dev-be dev-fe
 
-dev-setup: db-up migrate-up seed-admin
+# ← DIUBAH: seed-admin → seed-all (biar sekalian import 75 pegawai)
+dev-setup: db-up migrate-up seed-all
 	@echo "✓ Setup dev selesai. Sekarang jalankan: make dev"
 
 dev-be:
@@ -28,7 +29,6 @@ db-up:
 db-down:
 	docker compose down
 
-# Reset total — hapus volume, init.sql jalan ulang (buat 4 DB)
 db-reset:
 	@echo "⚠️  Menghapus volume Docker — SEMUA DATA HILANG..."
 	docker compose down -v
@@ -81,7 +81,6 @@ migrate-down-test:
 # ==========================================
 # MIGRATION — MULTI DB TEST (UNTUK CI SHARD)
 # ==========================================
-# Buat 3 DB test (w1, w2, w3) dari .env
 test-db-create-multi:
 	@echo "→ Membuat 3 database test..."
 	@docker exec sipesona-db psql -U $(POSTGRES_USER) -d postgres -tc \
@@ -120,12 +119,39 @@ migrate-fresh-test-multi: test-db-create-multi
 	@echo "✓ 3 DB test fresh."
 
 # ==========================================
-# SEEDER — BOOTSTRAP ADMIN
+# SEEDER
 # ==========================================
+
+# ← DIUBAH: tambah SEED_MODE=admin
 seed-admin:
-	@echo "→ Menjalankan seeder admin bootstrap (env=$(APP_ENV))..."
-	cd backend && go run cmd/seed/main.go
-	@echo "✓ Seeder selesai."
+	@echo "→ Seeder admin bootstrap (env=$(APP_ENV))..."
+	cd backend && SEED_MODE=admin go run cmd/seed/main.go
+	@echo "✓ Seeder admin selesai."
+
+# ← BARU: import 75 pegawai saja
+seed-pegawai:
+	@echo "→ Import 75 pegawai dari Excel..."
+	cd backend && SEED_MODE=pegawai go run cmd/seed/main.go
+	@echo "✓ Import pegawai selesai."
+
+# ← BARU: admin + pegawai (default mode)
+seed-all:
+	@echo "→ Seeder lengkap: admin + 75 pegawai..."
+	cd backend && SEED_MODE=all go run cmd/seed/main.go
+	@echo "✓ Semua seeder selesai."
+
+# ← BARU: hapus pegawai hasil import (kecuali admin)
+reset-pegawai:
+	@echo "⚠️  Menghapus semua pegawai hasil import (kecuali admin)..."
+	@docker exec sipesona-db psql -U $(POSTGRES_USER) -d $(POSTGRES_DB) \
+		-c "DELETE FROM riwayat_jabatan WHERE pegawai_id IN (SELECT id FROM pegawai WHERE nip != '196812251998031004');"
+	@docker exec sipesona-db psql -U $(POSTGRES_USER) -d $(POSTGRES_DB) \
+		-c "DELETE FROM riwayat_golongan WHERE pegawai_id IN (SELECT id FROM pegawai WHERE nip != '196812251998031004');"
+	@docker exec sipesona-db psql -U $(POSTGRES_USER) -d $(POSTGRES_DB) \
+		-c "DELETE FROM pegawai WHERE nip != '196812251998031004';"
+	@echo "→ Re-import pegawai..."
+	@$(MAKE) seed-pegawai
+	@echo "✓ Pegawai di-reset."
 
 reset-admin:
 	@echo "⚠️  Menghapus user admin dari DB dev..."
@@ -191,7 +217,7 @@ help:
 	@echo "    make dev                    - Jalankan backend + frontend"
 	@echo "    make dev-be                 - Jalankan backend saja"
 	@echo "    make dev-fe                 - Jalankan frontend saja"
-	@echo "    make dev-setup              - Setup dev (db + migrate + seed)"
+	@echo "    make dev-setup              - Setup dev (db + migrate + seed-all)"
 	@echo ""
 	@echo "  Database:"
 	@echo "    make db-up                  - Start docker postgres"
@@ -215,8 +241,11 @@ help:
 	@echo "    make migrate-fresh-test-multi - Fresh 3 DB test"
 	@echo ""
 	@echo "  Seeder:"
-	@echo "    make seed-admin             - Bootstrap admin pertama (dev)"
+	@echo "    make seed-admin             - Bootstrap admin pertama saja"
+	@echo "    make seed-pegawai           - Import 75 pegawai dari Excel"
+	@echo "    make seed-all               - Admin + 75 pegawai (recommended)"
 	@echo "    make reset-admin            - Hapus + re-seed admin"
+	@echo "    make reset-pegawai          - Hapus + re-import pegawai"
 	@echo ""
 	@echo "  Testing:"
 	@echo "    make test-be                - Test backend (DB test)"
@@ -230,10 +259,11 @@ help:
 	@echo "    make serve                  - Build + run"
 	@echo "    make clean                  - Bersihkan hasil build"
 
+# ← DIUBAH: tambah seed-pegawai, seed-all, reset-pegawai
 .PHONY: dev dev-be dev-fe dev-setup db-up db-down db-reset \
         migrate-up migrate-down migrate-fresh \
         migrate-up-test migrate-down-test migrate-fresh-test test-db-create \
         test-db-create-multi migrate-up-test-multi migrate-fresh-test-multi \
-        seed-admin reset-admin \
+        seed-admin seed-pegawai seed-all reset-admin reset-pegawai \
         test test-be test-be-fresh test-fe \
         build run serve clean help
